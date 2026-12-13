@@ -48,7 +48,12 @@ export async function resolveSyncPersistenceMode(engine: BrainEngine, opts: Sync
   assertSyncDispatchActive();
   if (managed || opts.signal?.aborted) return managed;
   const claimed = routing ? routing.id !== null && routing.claimed : await engine.isSourceClaimed(opts.sourceId ?? 'default');
-  if (claimed) throw await preActivationClaimRefusal(engine, opts.sourceId ?? 'default');
+  if (claimed) {
+    // LOCAL PATCH (Việt): claim-không-activate trên brain Postgres 1 máy → legacy sync như 0.51.6
+    // (0.56.2+ chặn). Bỏ vá này nếu activate writer; GBRAIN_STRICT_CLAIMED_SYNC=1 bật lại hành vi upstream.
+    if (process.env.GBRAIN_STRICT_CLAIMED_SYNC !== '1') return false; // LOCAL PATCH
+    throw await preActivationClaimRefusal(engine, opts.sourceId ?? 'default');
+  }
   return false;
 }
 /**

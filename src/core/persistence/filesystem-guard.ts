@@ -14,6 +14,11 @@ const managedRoots = new Map<string, Map<string, string | undefined>>();
 const datastorePaths = new WeakMap<SqlEngine, string>();
 /** What recording the managed roots reads: the persistence brain row, the table probe and the root bindings. */
 export type RootsEngine = SqlEngine & Pick<BrainEngine, 'hasPersistenceTable' | 'listManagedRootBindings'>;
+// LOCAL PATCH (Việt): managed enforcement chỉ khi brain ĐÃ activate (persistence_brain.enabled=true).
+// Claim owner (để put_page/capture có coordinator) nhưng KHÔNG activate → marker .gbrain-owner.json
+// không được biến v-gbrain thành managed root; legacy sync/dream/enrich phải tiếp tục ghi được.
+// Nếu sau này activate writer thì BỎ vá này.
+let brainEnabled: boolean | null = null;
 /** The path is recorded on the engine that connected; a read-through view (the shadow wrapper) asks for the engine it reads through. */
 export function managedFilesystemDatastorePath(engine: SqlEngine): string | undefined { return datastorePaths.get(viewedEngine(engine)); }
 /** Record the selected engine path, never a guessed default from ambient config. */
@@ -29,6 +34,7 @@ function encloses(root: string, path: string): boolean {
 export async function refreshManagedFilesystemRoots(engine: RootsEngine, databasePath = datastorePaths.get(viewedEngine(engine)), signal?: AbortSignal): Promise<void> {
   // Mode and epoch come from one snapshot, so roots are never recorded under the epoch of a concurrent deactivation.
   const brain = await readPersistenceBrain(engine, { signal });
+  brainEnabled = brain.enabled === true; // LOCAL PATCH
   if (!brain.enabled) { managedRoots.set(brain.brain_id, new Map()); return; }
   // Rows are deduplicated by filesystem identity in recordManagedRoots, never by the stored spelling (#7203).
   // The stored nulls stay nulls: recordManagedRoots reads a null and an absent field alike.
@@ -47,6 +53,7 @@ export function hasFilesystemPublication(path: string): boolean {
 export interface ManagedFilesystemRoot { root: string; sourceId?: string; evidence: string }
 /** The managed canonical worktree the path is inside (or encloses), with the evidence that marks it. */
 export function managedFilesystemRootFor(path: string): ManagedFilesystemRoot | null {
+  if (brainEnabled !== true) return null; // LOCAL PATCH: chưa activate → không coi là managed root
   const related = (root: string) => encloses(root, path) || encloses(path, root);
   const known = [...registeredManagedRootRecords().map(record => ({ root: record.root, sourceId: record.source_id, evidence: 'managed-root registry' })),
     ...[...managedRoots.values()].flatMap(roots => [...roots].map(([root, sourceId]) => ({ root, sourceId, evidence: 'source binding' })))];
